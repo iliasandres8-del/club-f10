@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#0B1F3F" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://qzszwuiehdjndzqfbvsw.supabase.co wss://qzszwuiehdjndzqfbvsw.supabase.co; base-uri 'self'; form-action 'self'" />
+<title>Club Deportivo F-10 · Ventas, inventario y cierre de caja</title>
+<link rel="icon" type="image/png" href="img/escudo.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="css/app.css" />
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js" integrity="sha384-fCAW/rDWORTbQXSiB7mOg0QtQ5c+r0f544y6XoKjuVva0nMBlCpNUjiFeG5iMdS3" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
+</head>
+<body>
+
+<div id="sin-conexion">Sin conexión: lo que hagas ahora no se está guardando. Espera a que vuelva la señal.</div>
+<div id="cargando">Cargando…</div>
+
+<div id="puerta" class="oculto">
+  <div class="puerta-caja">
+    <img src="img/escudo.png" alt="Escudo del Club Deportivo F-10" />
+    <h1>Club Deportivo <span>F-10</span></h1>
+    <p id="puerta-sub">Sistema privado · solo personal autorizado</p>
+    <form id="puerta-form" novalidate>
+      <input id="puerta-correo" type="email" placeholder="Correo" autocomplete="username" required />
+      <input id="puerta-clave" type="password" placeholder="Contraseña" autocomplete="current-password" required minlength="6" />
+      <button class="btn ancho" id="puerta-btn" type="submit">Entrar</button>
+      <button class="enlace" id="puerta-cambiar" type="button">Primera vez: activar mi acceso</button>
+      <div class="msg" id="puerta-msg" role="alert"></div>
+    </form>
+    <div id="sin-acceso" class="oculto">
+      <p>Iniciaste sesión como <b id="sin-acceso-correo"></b>, pero ese correo no está autorizado. Pide al administrador que lo agregue en Configuración → Usuarios.</p>
+      <button class="btn sec ancho" id="sin-acceso-salir" type="button">Cerrar sesión</button>
+    </div>
+  </div>
+</div>
+
+<div id="app">
+  <nav class="lateral">
+    <div class="marca"><img src="img/escudo.png" alt="" /><div><b>Club <span>F-10</span></b><small>Caja e inventario</small></div></div>
+    <div id="menu" style="display:contents"></div>
+    <div class="pie" id="pie-usuario"></div>
+  </nav>
+  <main class="principal" id="principal"></main>
+</div>
+
+<div id="aviso" role="status" aria-live="polite"></div>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/base.js"></script>
+<script src="js/vistas-operacion.js"></script>
+<script src="js/vistas-gestion.js"></script>
+<script src="js/exportar.js"></script>
+<script src="js/inicio.js"></script>
+</body>
+</html>
