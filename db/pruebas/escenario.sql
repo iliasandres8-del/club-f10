@@ -24,8 +24,8 @@ begin
   if p_real is distinct from p_esperado then raise exception 'FALLA %: real=% esperado=%', p_que, p_real, p_esperado; end if;
   return 'ok  ' || p_que || ' = ' || p_esperado;
 end $$;
-grant usage on schema prueba to authenticated;
-grant execute on all functions in schema prueba to authenticated;
+grant usage on schema prueba to authenticated, service_role;
+grant execute on all functions in schema prueba to authenticated, service_role;
 
 insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-00000000000a', 'admin@f10.test'),
@@ -187,4 +187,36 @@ reset role;
 select prueba.espera_error($$update f10_cierres set ventas_totales = 0 where not anulado$$, 'no se modifican');
 select prueba.espera_error($$delete from f10_cierres$$, 'no se eliminan');
 select prueba.igual('auditoría registra los cambios', (select (count(*) > 50)::int from f10_auditoria), 1);
+
+-- ===== códigos de acceso (crear o recuperar la contraseña sin correo electrónico) =====
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false) \g /dev/null
+select f10_autorizar_correo('nuevo@f10.test', 'Nuevo', 'trabajador') as cod1 \gset
+select prueba.igual('el código tiene 6 números', (:'cod1' ~ '^\d{6}$')::int, 1);
+select prueba.igual('la lista muestra el código vigente', (select codigo_vigente::int from f10_listar_usuarios() where email = 'nuevo@f10.test'), 1);
+select prueba.igual('el respaldo no trae el hash del código', (select count(*) from jsonb_array_elements(f10_respaldo() #> '{tablas,f10_correos_autorizados}') x where x ? 'codigo_hash'), 0);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false) \g /dev/null
+select prueba.espera_error($$select f10_generar_codigo('nuevo@f10.test')$$, 'administrador');
+select prueba.espera_error($$select f10_consumir_codigo('nuevo@f10.test', '000000')$$, 'permission denied');
+select prueba.espera_error($$select f10_vincular_cuenta('nuevo@f10.test')$$, 'permission denied');
+reset role;
+set role service_role;
+select prueba.igual('un código equivocado no sirve', f10_consumir_codigo('nuevo@f10.test', case when :'cod1' = '000000' then '000001' else '000000' end)::int, 0);
+select prueba.igual('el código correcto sirve', f10_consumir_codigo('nuevo@f10.test', :'cod1')::int, 1);
+select prueba.igual('el código no se puede usar dos veces', f10_consumir_codigo('nuevo@f10.test', :'cod1')::int, 0);
+reset role;
+insert into auth.users (email) values ('nuevo@f10.test');
+set role service_role;
+select f10_vincular_cuenta('nuevo@f10.test') \g /dev/null
+select prueba.igual('la cuenta queda activa', (select count(*) from f10_usuarios where email = 'nuevo@f10.test' and activo), 1);
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false) \g /dev/null
+select f10_generar_codigo('nuevo@f10.test') as cod2 \gset
+reset role;
+set role service_role;
+select f10_consumir_codigo('nuevo@f10.test', '99999' || g) from generate_series(1, 5) g \g /dev/null
+select prueba.igual('tras 5 intentos fallidos el código se bloquea', f10_consumir_codigo('nuevo@f10.test', :'cod2')::int, 0);
+reset role;
+select prueba.igual('la auditoría no guarda el hash del código', (select count(*) from f10_auditoria where antes ? 'codigo_hash' or despues ? 'codigo_hash'), 0);
 select 'TODAS LAS PRUEBAS PASARON';

@@ -16,6 +16,7 @@
 -- =====================================================================
 
 create extension if not exists btree_gist with schema extensions;
+create extension if not exists pgcrypto with schema extensions;
 
 -- ---------------------------------------------------------------------
 -- 1. Usuarios y roles
@@ -100,8 +101,9 @@ create or replace function public.f10_auditar() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare v_antes jsonb; v_despues jsonb;
 begin
-  if tg_op <> 'INSERT' then v_antes := to_jsonb(old); end if;
-  if tg_op <> 'DELETE' then v_despues := to_jsonb(new); end if;
+  -- el hash de los códigos de acceso nunca se copia a la auditoría
+  if tg_op <> 'INSERT' then v_antes := to_jsonb(old) - 'codigo_hash'; end if;
+  if tg_op <> 'DELETE' then v_despues := to_jsonb(new) - 'codigo_hash'; end if;
   if tg_op = 'UPDATE' and v_antes = v_despues then return new; end if;
   insert into public.f10_auditoria (tabla, registro_id, accion, antes, despues, usuario)
   values (tg_table_name,
@@ -939,22 +941,51 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
--- 14. Administración de usuarios
+-- 14. Administración de usuarios y códigos de acceso
 -- ---------------------------------------------------------------------
-create or replace function public.f10_listar_usuarios()
-returns table(email text, nombre text, rol text, activo boolean, creado timestamptz)
+-- Las cuentas no dependen del correo electrónico (el correo gratuito de Supabase
+-- solo llega a los miembros del equipo del proyecto). El administrador autoriza un
+-- correo y la app le entrega un código de 6 números que vence en 48 horas y admite
+-- 5 intentos. Con ese código la persona crea su contraseña, o la cambia si la olvidó,
+-- a través de la función de borde f10-cuentas (supabase/functions/f10-cuentas).
+-- Del código solo se guarda su hash.
+alter table public.f10_correos_autorizados
+  add column if not exists codigo_hash     text,
+  add column if not exists codigo_expira   timestamptz,
+  add column if not exists codigo_intentos integer not null default 0;
+
+-- Interna: genera un código nuevo y lo devuelve en claro una sola vez.
+create or replace function public.f10_nuevo_codigo(p_email text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_codigo text;
+begin
+  v_codigo := lpad(((('x' || encode(gen_random_bytes(3), 'hex'))::bit(24)::int) % 1000000)::text, 6, '0');
+  update public.f10_correos_autorizados
+     set codigo_hash = crypt(v_codigo, gen_salt('bf')), codigo_expira = now() + interval '48 hours', codigo_intentos = 0
+   where email = lower(btrim(p_email));
+  if not found then raise exception 'Ese correo no está autorizado'; end if;
+  return v_codigo;
+end;
+$$;
+
+drop function if exists public.f10_listar_usuarios();
+create function public.f10_listar_usuarios()
+returns table(email text, nombre text, rol text, activo boolean, codigo_vigente boolean, creado timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 begin
   perform public.f10_exigir_admin();
   return query
     select a.email, a.nombre, a.rol,
            exists (select 1 from public.f10_usuarios u where lower(u.email) = lower(a.email) and u.activo) as activo,
+           (a.codigo_hash is not null and a.codigo_expira > now()) as codigo_vigente,
            a.creado
     from public.f10_correos_autorizados a order by a.creado;
 end;
 $$;
 
-create or replace function public.f10_autorizar_correo(p_email text, p_nombre text, p_rol text default 'trabajador') returns void
+-- Autoriza (o actualiza) un correo y devuelve su código de acceso.
+drop function if exists public.f10_autorizar_correo(text, text, text);
+create function public.f10_autorizar_correo(p_email text, p_nombre text, p_rol text default 'trabajador') returns text
 language plpgsql security definer set search_path = public as $$
 declare v_email text := lower(btrim(p_email));
 begin
@@ -970,6 +1001,51 @@ begin
   insert into public.f10_usuarios (user_id, email, nombre, rol)
   select id, v_email, coalesce(btrim(p_nombre), ''), p_rol from auth.users where lower(email) = v_email
   on conflict (user_id) do update set nombre = excluded.nombre, rol = excluded.rol, activo = true;
+  return public.f10_nuevo_codigo(v_email);
+end;
+$$;
+
+-- Código nuevo para quien olvidó su contraseña o dejó vencer el anterior.
+create or replace function public.f10_generar_codigo(p_email text) returns text
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.f10_exigir_admin();
+  return public.f10_nuevo_codigo(p_email);
+end;
+$$;
+
+-- Solo para la función de borde (rol service_role): comprueba y gasta el código.
+create or replace function public.f10_consumir_codigo(p_email text, p_codigo text) returns boolean
+language plpgsql security definer set search_path = public, extensions as $$
+declare a public.f10_correos_autorizados;
+begin
+  select * into a from public.f10_correos_autorizados where email = lower(btrim(p_email)) for update;
+  if not found or a.codigo_hash is null or a.codigo_expira < now() or a.codigo_intentos >= 5 then return false; end if;
+  if crypt(btrim(p_codigo), a.codigo_hash) = a.codigo_hash then
+    update public.f10_correos_autorizados set codigo_hash = null, codigo_expira = null, codigo_intentos = 0 where email = a.email;
+    return true;
+  end if;
+  update public.f10_correos_autorizados set codigo_intentos = codigo_intentos + 1 where email = a.email;
+  return false;
+end;
+$$;
+
+-- Solo para la función de borde: cuenta existente con ese correo.
+create or replace function public.f10_buscar_cuenta(p_email text) returns uuid
+language sql stable security definer set search_path = public as $$
+  select id from auth.users where lower(email) = lower(btrim(p_email)) limit 1;
+$$;
+
+-- Solo para la función de borde: deja la cuenta activa con el nombre y rol autorizados.
+create or replace function public.f10_vincular_cuenta(p_email text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.f10_usuarios (user_id, email, nombre, rol)
+  select u.id, a.email, a.nombre, a.rol
+  from auth.users u join public.f10_correos_autorizados a on a.email = lower(u.email)
+  where a.email = lower(btrim(p_email))
+  on conflict (user_id) do update set nombre = excluded.nombre, rol = excluded.rol, activo = true;
+  if not found then raise exception 'No se pudo vincular la cuenta'; end if;
 end;
 $$;
 
@@ -996,7 +1072,7 @@ begin
   foreach t in array array['f10_usuarios', 'f10_correos_autorizados', 'f10_categorias', 'f10_productos', 'f10_tarifas',
                            'f10_festivos', 'f10_jornadas', 'f10_conteos', 'f10_movimientos', 'f10_reservas',
                            'f10_pagos', 'f10_egresos', 'f10_cierres'] loop
-    execute format('select coalesce(jsonb_agg(to_jsonb(s)), ''[]''::jsonb) from public.%I s', t) into x;
+    execute format('select coalesce(jsonb_agg(to_jsonb(s) - ''codigo_hash''), ''[]''::jsonb) from public.%I s', t) into x;
     v := v || jsonb_build_object(t, x);
   end loop;
   return jsonb_build_object('generado', now(), 'tablas', v);
@@ -1055,10 +1131,15 @@ begin
   for f in select p.oid::regprocedure as firma, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname like 'f10\_%' loop
     execute format('revoke all on function %s from public, anon', f.firma);
+    if f.proname in ('f10_consumir_codigo', 'f10_buscar_cuenta', 'f10_vincular_cuenta') then
+      -- solo la función de borde f10-cuentas (con la clave de servicio) puede usarlas
+      execute format('revoke all on function %s from authenticated', f.firma);
+      execute format('grant execute on function %s to service_role', f.firma);
     -- las de disparadores y las auxiliares internas solo las usan otras funciones (que corren como dueño)
-    if f.proname not in ('f10_alta_automatica', 'f10_auditar', 'f10_bloquear_cerrada', 'f10_conteos_proteger',
+    elsif f.proname not in ('f10_alta_automatica', 'f10_auditar', 'f10_bloquear_cerrada', 'f10_conteos_proteger',
                          'f10_producto_nuevo', 'f10_pagos_validar', 'f10_reservas_validar', 'f10_cierres_inmutable',
-                         'f10_jornada_abierta', 'f10_pagado_neto', 'f10_exigir_miembro', 'f10_exigir_admin') then
+                         'f10_jornada_abierta', 'f10_pagado_neto', 'f10_exigir_miembro', 'f10_exigir_admin',
+                         'f10_nuevo_codigo') then
       execute format('grant execute on function %s to authenticated', f.firma);
     else
       execute format('revoke all on function %s from authenticated', f.firma);

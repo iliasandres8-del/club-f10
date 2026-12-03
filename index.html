@@ -27,9 +27,11 @@
     <p id="puerta-sub">Sistema privado · solo personal autorizado</p>
     <form id="puerta-form" novalidate>
       <input id="puerta-correo" type="email" placeholder="Correo" autocomplete="username" required />
-      <input id="puerta-clave" type="password" placeholder="Contraseña" autocomplete="current-password" required minlength="6" />
+      <input id="puerta-codigo" class="oculto" type="text" inputmode="numeric" placeholder="Código de 6 números" autocomplete="one-time-code" maxlength="7" />
+      <input id="puerta-clave" type="password" placeholder="Contraseña" autocomplete="current-password" required />
+      <input id="puerta-clave2" class="oculto" type="password" placeholder="Repite la contraseña" autocomplete="new-password" />
       <button class="btn ancho" id="puerta-btn" type="submit">Entrar</button>
-      <button class="enlace" id="puerta-cambiar" type="button">Primera vez: activar mi acceso</button>
+      <button class="enlace" id="puerta-cambiar" type="button">Primera vez u olvidé mi contraseña</button>
       <div class="msg" id="puerta-msg" role="alert"></div>
     </form>
     <div id="sin-acceso" class="oculto">

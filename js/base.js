@@ -265,12 +265,18 @@ document.addEventListener("focusin", (ev) => { if (ev.target.matches && ev.targe
 
 /* ---------- sesión ---------- */
 let modoPuerta = "entrar";
+/* Dos modos: "entrar" (correo y contraseña) y "codigo" (primera vez u olvido de la
+   contraseña: correo, código que dio el administrador y contraseña nueva). */
 function ponerModoPuerta(m) {
   modoPuerta = m;
-  $("#puerta-sub").textContent = m === "entrar" ? "Sistema privado · solo personal autorizado" : "Solo funciona si el administrador ya autorizó tu correo";
-  $("#puerta-btn").textContent = m === "entrar" ? "Entrar" : "Activar mi acceso";
-  $("#puerta-cambiar").textContent = m === "entrar" ? "Primera vez: activar mi acceso" : "Ya tengo acceso: iniciar sesión";
-  $("#puerta-clave").autocomplete = m === "entrar" ? "current-password" : "new-password";
+  const codigo = m === "codigo";
+  $("#puerta-sub").textContent = codigo ? "Escribe el código que te dio el administrador y crea tu contraseña" : "Sistema privado · solo personal autorizado";
+  $("#puerta-btn").textContent = codigo ? "Crear contraseña y entrar" : "Entrar";
+  $("#puerta-cambiar").textContent = codigo ? "Ya tengo contraseña: iniciar sesión" : "Primera vez u olvidé mi contraseña";
+  $("#puerta-clave").placeholder = codigo ? "Contraseña nueva (mínimo 8)" : "Contraseña";
+  $("#puerta-clave").autocomplete = codigo ? "new-password" : "current-password";
+  $("#puerta-codigo").classList.toggle("oculto", !codigo);
+  $("#puerta-clave2").classList.toggle("oculto", !codigo);
   $("#puerta-msg").textContent = "";
 }
 function mostrarPuerta() {
@@ -283,28 +289,31 @@ function mostrarSinAcceso() {
   $("#sin-acceso-correo").textContent = E.usuario ? E.usuario.email : "";
 }
 const ERRORES_SESION = [
-  [/invalid login credentials/i, "Correo o contraseña incorrectos."],
-  [/email not confirmed/i, "Falta confirmar el correo: revisa tu bandeja de entrada."],
-  [/already registered/i, "Ese correo ya tiene cuenta: inicia sesión."],
-  [/at least 6 characters/i, "La contraseña debe tener al menos 6 caracteres."],
+  [/invalid login credentials/i, "Correo o contraseña incorrectos. Si no la recuerdas, pide un código al administrador y usa «Primera vez u olvidé mi contraseña»."],
+  [/email not confirmed/i, "Esa cuenta no está confirmada. Pide un código al administrador y usa «Primera vez u olvidé mi contraseña»."],
   [/rate limit|too many/i, "Demasiados intentos. Espera un momento."],
 ];
 
 function iniciarSesion() {
-  $("#puerta-cambiar").onclick = () => ponerModoPuerta(modoPuerta === "entrar" ? "activar" : "entrar");
+  $("#puerta-cambiar").onclick = () => ponerModoPuerta(modoPuerta === "entrar" ? "codigo" : "entrar");
   $("#sin-acceso-salir").onclick = () => Api().auth.salir();
   $("#puerta-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const email = $("#puerta-correo").value.trim(), clave = $("#puerta-clave").value;
     const msg = $("#puerta-msg");
+    msg.textContent = "";
     if (!email || !clave) { msg.textContent = "Escribe tu correo y contraseña."; return; }
+    let codigo = "";
+    if (modoPuerta === "codigo") {
+      codigo = $("#puerta-codigo").value.replace(/\s/g, "");
+      if (!/^\d{6}$/.test(codigo)) { msg.textContent = "El código tiene 6 números."; return; }
+      if (clave.length < 8) { msg.textContent = "La contraseña debe tener al menos 8 caracteres."; return; }
+      if (clave !== $("#puerta-clave2").value) { msg.textContent = "Las dos contraseñas no coinciden."; return; }
+    }
     $("#puerta-btn").disabled = true;
     try {
-      if (modoPuerta === "entrar") await Api().auth.entrar(email, clave);
-      else {
-        const r = await Api().auth.registrar(email, clave);
-        if (!r.sesion) { ponerModoPuerta("entrar"); msg.textContent = "Cuenta creada. Confirma tu correo y luego inicia sesión."; }
-      }
+      if (modoPuerta === "codigo") await Api().auth.activar(email, codigo, clave);
+      await Api().auth.entrar(email, clave);
     } catch (e) {
       const t = ERRORES_SESION.find(([re]) => re.test(e.message));
       msg.textContent = t ? t[1] : e.message;

@@ -56,11 +56,19 @@
         const { error } = await sb.auth.signInWithPassword({ email, password: clave });
         if (error) throw traducir(error);
       },
-      async registrar(email, clave) {
-        // el enlace de confirmación debe volver a esta app (si la dirección está permitida en Supabase)
-        const { data, error } = await sb.auth.signUp({ email, password: clave, options: { emailRedirectTo: location.origin + location.pathname } });
-        if (error) throw traducir(error);
-        return { sesion: !!data.session };
+      // Crea la cuenta o cambia la contraseña con el código que dio el administrador
+      // (función de borde f10-cuentas; no depende del correo electrónico).
+      async activar(email, codigo, clave) {
+        let res;
+        try {
+          res = await fetch(`${window.F10_CONFIG.url}/functions/v1/f10-cuentas`, {
+            method: "POST",
+            headers: { "content-type": "application/json", apikey: window.F10_CONFIG.key },
+            body: JSON.stringify({ email, codigo, clave }),
+          });
+        } catch (e) { throw traducir(e); }
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || j.error) throw new Error(j.error || "No se pudo completar. Intenta de nuevo.");
       },
       salir() { return sb.auth.signOut(); },
       // Supabase puede bloquearse si se le llama dentro de este callback: por eso el setTimeout.

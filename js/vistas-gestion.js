@@ -510,10 +510,10 @@ Vistas.config = () => {
         <div class="campo"><label>Nombre</label><input name="nombre" required maxlength="60" /></div>
         <div class="campo corto"><label>Rol</label><select name="rol"><option value="trabajador">Trabajador</option><option value="admin">Administrador</option></select></div>
         <button class="btn azul" type="submit">Autorizar</button></form>
-        <div class="nota">La persona entra a la página, pulsa «Primera vez: activar mi acceso», escribe este correo y elige su propia contraseña. El <b>trabajador</b> registra la operación y hace el cierre; el <b>administrador</b> además cambia precios, tarifas y usuarios, y puede reabrir una jornada.</div></div></div>
+        <div class="nota">Al autorizar, la app te muestra un <b>código de 6 números</b> (vence en 48 horas). Envíaselo a la persona por WhatsApp: ella entra a la página, pulsa «Primera vez u olvidé mi contraseña», escribe su correo, el código y la contraseña que quiera. Si alguien olvida su contraseña, pulsa «Código nuevo» en su fila. El <b>trabajador</b> registra la operación y hace el cierre; el <b>administrador</b> además cambia precios, tarifas y usuarios, y puede reabrir una jornada.</div></div></div>
       <div class="caja"><header>Personal autorizado</header><div class="cuerpo sin-relleno tabla-env">${E.usuarios ? `<table class="t"><thead><tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>Estado</th><th></th></tr></thead><tbody>
-      ${E.usuarios.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Trabajador"}</td><td>${u.activo ? `<span class="etiqueta verde">Activo</span>` : `<span class="etiqueta ambar">Aún no activa su cuenta</span>`}</td>
-        <td class="der">${u.email === E.perfil.email ? `<span class="nota">(tú)</span>` : `<button class="btn mini peligro" data-act="quitar-usuario" data-email="${esc(u.email)}">Quitar</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="vacio">Solo estás tú. Autoriza al personal arriba.</td></tr>`}</tbody></table>` : `<div class="vacio">Cargando…</div>`}</div></div>`;
+      ${E.usuarios.map((u) => `<tr><td>${esc(u.nombre)}</td><td>${esc(u.email)}</td><td>${u.rol === "admin" ? "Administrador" : "Trabajador"}</td><td>${u.activo ? `<span class="etiqueta verde">Activo</span>` : `<span class="etiqueta ambar">Aún no activa su cuenta</span>`} ${u.codigo_vigente ? `<span class="etiqueta">Código sin usar</span>` : ""}</td>
+        <td class="der"><div class="fila" style="justify-content:flex-end;gap:6px"><button class="btn mini sec" data-act="codigo-usuario" data-email="${esc(u.email)}" data-nombre="${esc(u.nombre)}">Código nuevo</button>${u.email === E.perfil.email ? `<span class="nota" style="margin:0">(tú)</span>` : `<button class="btn mini peligro" data-act="quitar-usuario" data-email="${esc(u.email)}">Quitar</button>`}</div></td></tr>`).join("") || `<tr><td colspan="5" class="vacio">Solo estás tú. Autoriza al personal arriba.</td></tr>`}</tbody></table>` : `<div class="vacio">Cargando…</div>`}</div></div>`;
   } else if (E.cfgTab === "respaldo") {
     h += `<div class="caja"><header>Respaldo de la información</header><div class="cuerpo">
       <p style="margin-top:0">Descarga una copia completa de todos los datos del sistema (productos, jornadas, inventario, reservas, pagos, egresos y cierres) en un archivo que puedes guardar en tu computador o en Drive.</p>
@@ -557,11 +557,36 @@ Acciones["editar-tarifa"] = (el) => {
 };
 Formularios["festivo"] = async (d) => { await Api().insert("f10_festivos", { fecha: d.fecha, nombre: (d.nombre || "").trim() }); aviso("Festivo agregado."); await refrescar(); };
 Acciones["quitar-festivo"] = async (el) => { await Api().remove("f10_festivos", { fecha: el.dataset.fecha }); aviso("Festivo quitado."); await refrescar(); };
+/* Muestra el código una sola vez: no se guarda en claro y no se puede volver a consultar. */
+function mostrarCodigo(email, nombre, codigo) {
+  const pagina = location.origin + location.pathname;
+  const mensaje = `Hola${nombre ? " " + nombre : ""}. Para entrar al sistema del Club F-10 abre ${pagina}, pulsa «Primera vez u olvidé mi contraseña» y escribe tu correo (${email}), este código: ${codigo} y la contraseña que quieras. El código vence en 48 horas.`;
+  abrirModal({
+    titulo: "Código de acceso",
+    cuerpo: `<div>Código para <b>${esc(email)}</b>:</div>
+      <div class="num" id="codigo-mostrado" style="font-size:38px;font-weight:700;letter-spacing:.18em;text-align:center;padding:14px;background:var(--azul-suave);border-radius:12px">${codigo.slice(0, 3)} ${codigo.slice(3)}</div>
+      <div class="nota" style="margin:0">Vence en 48 horas y sirve una sola vez. Anótalo o envíalo ahora: por seguridad no se puede volver a ver; si se pierde, genera uno nuevo.</div>
+      <div class="campo"><label>Mensaje listo para WhatsApp</label><textarea rows="4" readonly id="codigo-mensaje">${esc(mensaje)}</textarea></div>`,
+    botones: `<button type="button" class="btn sec" data-act="copiar-codigo">Copiar mensaje</button><button type="button" class="btn" data-act="cerrar-modal">Listo</button>`,
+  });
+}
+Acciones["copiar-codigo"] = async () => {
+  const t = $("#codigo-mensaje");
+  try { await navigator.clipboard.writeText(t.value); aviso("Mensaje copiado."); }
+  catch (e) { t.select(); aviso("Selecciona el texto y cópialo."); }
+};
 Formularios["autorizar"] = async (d, form) => {
-  await Api().rpc("f10_autorizar_correo", { p_email: d.email, p_nombre: d.nombre, p_rol: d.rol });
-  aviso(`${d.email} quedó autorizado.`);
+  const codigo = await Api().rpc("f10_autorizar_correo", { p_email: d.email, p_nombre: d.nombre, p_rol: d.rol });
   form.reset();
   await refrescar();
+  mostrarCodigo(d.email.trim().toLowerCase(), d.nombre.trim(), codigo);
+};
+Acciones["codigo-usuario"] = async (el) => {
+  const ok = await confirmar(`Se generará un código nuevo para <b>${esc(el.dataset.email)}</b>. Con él podrá crear una contraseña nueva; el código anterior deja de servir.`, { boton: "Generar código" });
+  if (!ok) return;
+  const codigo = await Api().rpc("f10_generar_codigo", { p_email: el.dataset.email });
+  await refrescar();
+  mostrarCodigo(el.dataset.email, el.dataset.nombre, codigo);
 };
 Acciones["quitar-usuario"] = async (el) => {
   if (!(await confirmar(`¿Quitar el acceso de <b>${esc(el.dataset.email)}</b>? No podrá volver a entrar.`, { boton: "Quitar acceso", peligro: true }))) return;

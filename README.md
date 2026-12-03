@@ -25,6 +25,7 @@ Aplicación web (celular, tablet y computador) para registrar la operación diar
 | `db/schema.sql` | Tablas, reglas, cálculos y seguridad (prefijo `f10_`) |
 | `db/seed.sql` | Categorías, productos, tarifas del cartel y festivos |
 | `db/pruebas/escenario.sql` | Prueba de la lógica contable con dos jornadas completas |
+| `supabase/functions/f10-cuentas` | Crea la cuenta o cambia la contraseña con un código de acceso |
 
 El cálculo del cierre vive en la función `f10_calcular_jornada` de la base de datos, para que sea igual en todos los dispositivos.
 
@@ -33,7 +34,8 @@ El cálculo del cierre vive en la función `f10_calcular_jornada` de la base de 
 1. En Supabase, ejecutar `db/schema.sql` y luego `db/seed.sql` (SQL Editor). Ya está aplicado en el proyecto `panel-personal`.
 2. Publicar la carpeta en un hosting estático. Con el repositorio privado, Netlify o Vercel lo publican gratis conectándose a GitHub; GitHub Pages gratis exige que el repositorio sea público.
 3. En Supabase → Authentication → URL Configuration, agregar la dirección publicada a **Redirect URLs** para que el correo de confirmación vuelva a la app.
-4. El administrador autoriza a cada persona en **Configuración → Usuarios**. La persona entra, pulsa «Primera vez: activar mi acceso» y elige su contraseña.
+4. Publicar la función `supabase/functions/f10-cuentas` con `verify_jwt` desactivado (ya está publicada en `panel-personal`).
+5. El administrador autoriza a cada persona en **Configuración → Usuarios** y la app le muestra un código de 6 números (vence en 48 horas). La persona entra, pulsa «Primera vez u olvidé mi contraseña», escribe su correo, el código y la contraseña que quiera. Si olvida la contraseña, el administrador le genera un código nuevo. No se envía ningún correo: el correo gratuito de Supabase solo llega a los miembros del equipo del proyecto.
 
 ## Probar la lógica contable
 
